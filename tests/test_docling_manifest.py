@@ -132,6 +132,7 @@ def test_connection_form_wires_saved_connection_to_a_ui_only_action() -> None:
     assert form["ui_schema"]["actions"]["test_label"] == "Test connection"
     assert connection_type["capabilities"]["test_connection"] is True
     operation = next(row for row in operations if row["operation_id"] == action_id)
+    assert operation.get("workflow_visible") is False
     assert operation["connection_type_ids"] == [connection_type["connection_type_id"]]
     (connection_ref,) = operation["inputs"]
     assert connection_ref == {
