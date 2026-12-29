@@ -29,7 +29,7 @@ connection_types:
           title: API key
           description: Optional Docling API key sent only as X-Api-Key.
     capabilities:
-      test_connection: false
+      test_connection: true
       live_request: true
       workflow_trigger: false
       callback_ingress: false

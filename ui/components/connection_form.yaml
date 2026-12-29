@@ -5,6 +5,7 @@ description: Store the project-scoped Docling service endpoint and optional API 
 data:
   connection_kind: extension
   connection_type: docling
+  test_action: test_connection
   config_fields:
     - base_url
     - request_timeout_seconds
@@ -13,6 +14,9 @@ data:
 defaults:
   display_name: Docling
   request_timeout_seconds: 30
+ui_schema:
+  actions:
+    test_label: Test connection
 fields:
   - path: display_name
     label: Display name

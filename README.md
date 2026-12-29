@@ -50,6 +50,10 @@ Create a project connection with:
 Public Docling services must use HTTPS. Private HTTP/HTTPS endpoints are allowed
 only when the Flow Steward host policy `FS_ALLOW_PRIVATE_REMOTE_URLS=1` is set.
 
+In the extension's **Configuration** tab, save and select the Docling connection,
+then click **Test connection**. It checks access to the conversion API and the
+saved API key with a small built-in HTML sample, without using workflow files.
+
 ## Deployment Patterns
 
 Cloud or managed public endpoint:

@@ -113,3 +113,33 @@ def test_configuration_page_manages_project_scoped_docling_connections() -> None
     assert "- request_timeout_seconds" in form
     assert "- api_key" in form
     assert "widget: secret" in form
+
+
+def test_connection_form_wires_saved_connection_to_a_ui_only_action() -> None:
+    import yaml
+
+    form = yaml.safe_load((BUNDLE_ROOT / "ui/components/connection_form.yaml").read_text())
+    action_id = form["data"]["test_action"]
+    (connection_type,) = yaml.safe_load(
+        (BUNDLE_ROOT / "contracts/connection_types.yaml").read_text()
+    )["connection_types"]
+    operations = yaml.safe_load((BUNDLE_ROOT / "contracts/operation_manifest.yaml").read_text())[
+        "operations"
+    ]
+    actions = yaml.safe_load((BUNDLE_ROOT / "ui/actions/actions.yaml").read_text())["actions"]
+
+    assert action_id == "test_connection"
+    assert form["ui_schema"]["actions"]["test_label"] == "Test connection"
+    assert connection_type["capabilities"]["test_connection"] is True
+    operation = next(row for row in operations if row["operation_id"] == action_id)
+    assert operation["connection_type_ids"] == [connection_type["connection_type_id"]]
+    (connection_ref,) = operation["inputs"]
+    assert connection_ref == {
+        "name": "connection_ref",
+        "value_type": "connection_ref",
+        "required": True,
+    }
+    action = next(row for row in actions if row["action_id"] == action_id)
+    assert action["workflow_visible"] is False
+    assert action["mutates_platform"] is False
+    assert action["required_scopes"] == ["extension:invoke"]
