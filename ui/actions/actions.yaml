@@ -59,3 +59,25 @@ actions:
   - provider_failed
   - missing_markdown
   - missing_docling_json
+- action_id: test_connection
+  title: Test connection
+  description: Verify the saved Docling endpoint and API key with a small test document.
+  required_scopes: [extension:invoke]
+  handler:
+    mode: extension
+  mutates_platform: false
+  workflow_visible: false
+  parameters:
+  - {name: connection_ref, type: connection_ref, required: true}
+  result_fields: [status]
+  error_codes:
+  - invalid_host_envelope
+  - invalid_connection
+  - network_blocked
+  - insecure_public_http
+  - authentication_failed
+  - provider_request_failed
+  - provider_http_error
+  - invalid_provider_response
+  - response_too_large
+  - provider_failed

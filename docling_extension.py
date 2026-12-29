@@ -34,6 +34,9 @@ OUTPUT_MAX_BYTES = 50 * 1024 * 1024
 REQUEST_TIMEOUT_DEFAULT_SECONDS = 30
 REQUEST_TIMEOUT_MAX_SECONDS = 240
 ARTIFACT_IO_TIMEOUT_SECONDS = 10
+CONNECTION_TEST_TIMEOUT_SECONDS = 10
+CONNECTION_TEST_MAX_RESPONSE_BYTES = 1024 * 1024
+CONNECTION_TEST_TEXT = "Flow Steward Docling connection test"
 SOURCE_FORMATS = frozenset(
     {
         "docx",
@@ -123,10 +126,13 @@ def handle_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
         return response
     action = _as_dict(root.get("action"))
     action_id = _text(action.get("action_id"))
-    if action_id and action_id != "convert_document":
+    if action_id not in {"", "convert_document", "test_connection"}:
         return _error("invalid_payload", f"Unsupported action_id '{action_id}'")
     try:
-        result = convert_document(root)
+        if action_id == "test_connection":
+            result = test_connection(root)
+        else:
+            result = convert_document(root)
         return {"ok": True, "result": result}
     except DoclingError as exc:
         response = _error(exc.code, exc.message)
@@ -137,6 +143,61 @@ def handle_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
         return _error("artifact_access_failed", str(exc))
     except Exception as exc:
         return _error("unexpected_error", str(exc))
+
+
+def test_connection(payload: dict[str, Any]) -> dict[str, Any]:
+    action = _as_dict(payload.get("action"))
+    connection = _as_dict(_as_dict(action.get("target")).get("connection"))
+    config = _as_dict(connection.get("config"))
+    secrets = _as_dict(connection.get("secrets"))
+    base_url, pinned_ips = _preflight_docling_url(_text(config.get("base_url")))
+    timeout = _clamp_int(
+        config.get("request_timeout_seconds") or config.get("timeout_seconds"),
+        default=CONNECTION_TEST_TIMEOUT_SECONDS,
+        maximum=CONNECTION_TEST_TIMEOUT_SECONDS,
+    )
+
+    # The unauthenticated health route cannot verify the saved key. A small HTML
+    # input exercises the conversion API without loading OCR or workflow artifacts.
+    boundary = f"flowsteward-{uuid.uuid4().hex}"
+    body = _multipart_body(
+        boundary=boundary,
+        fields={"from_formats": "html", "to_formats": "md", "do_ocr": "false"},
+        file_field="files",
+        filename="connection-test.html",
+        content_type="text/html",
+        file_body=f"<!doctype html><html><body><p>{CONNECTION_TEST_TEXT}</p></body></html>".encode(),
+    )
+    try:
+        response = _docling_call(
+            urljoin(f"{base_url}/", "v1/convert/file"),
+            method="POST",
+            api_key=_text(secrets.get("api_key")),
+            pinned_ips=pinned_ips,
+            timeout_seconds=timeout,
+            purpose="Docling connection test",
+            body=body,
+            content_type=f"multipart/form-data; boundary={boundary}",
+            max_response_bytes=CONNECTION_TEST_MAX_RESPONSE_BYTES,
+        )
+    except DoclingError as exc:
+        if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code in {401, 403}:
+            raise DoclingError(
+                "authentication_failed", "Docling denied access. Check the saved API key."
+            ) from exc
+        # Provider error bodies can include sensitive request details.
+        if exc.code == "provider_request_failed":
+            raise DoclingError(
+                exc.code, "Could not reach Docling. Check the saved Base URL."
+            ) from exc
+        raise DoclingError(exc.code, exc.message) from exc
+
+    markdown = _text(_as_dict(response.get("document")).get("md_content"))
+    if response.get("status") != "success" or CONNECTION_TEST_TEXT not in markdown:
+        raise DoclingError(
+            "provider_failed", "Docling could not convert the connection test document."
+        )
+    return {"status": "ok"}
 
 
 def convert_document(payload: dict[str, Any]) -> dict[str, Any]:
@@ -341,6 +402,7 @@ def _docling_call(
     body: bytes | None = None,
     content_type: str = "",
     unsupported_statuses: frozenset[int] = frozenset(),
+    max_response_bytes: int = RESPONSE_MAX_BYTES,
 ) -> dict[str, Any]:
     headers = {"Accept": _TOKEN_APPLICATION_JSON}
     if body is not None:
@@ -357,7 +419,7 @@ def _docling_call(
             pinned_ips=pinned_ips,
         ) as response:
             status = int(getattr(response, "status", 200) or 200)
-            response_body = _read_limited_response(response)
+            response_body = _read_limited_response(response, max_bytes=max_response_bytes)
     except HTTPError as exc:
         if exc.code in unsupported_statuses:
             raise _AsyncUnsupported from exc
@@ -569,7 +631,7 @@ def _multipart_body(
     return b"".join(chunks)
 
 
-def _read_limited_response(response: Any) -> bytes:
+def _read_limited_response(response: Any, *, max_bytes: int) -> bytes:
     chunks: list[bytes] = []
     total = 0
     while True:
@@ -577,8 +639,10 @@ def _read_limited_response(response: Any) -> bytes:
         if not chunk:
             break
         total += len(chunk)
-        if total > RESPONSE_MAX_BYTES:
-            raise DoclingError("response_too_large", "Docling response exceeds 100 MiB")
+        if total > max_bytes:
+            raise DoclingError(
+                "response_too_large", f"Docling response exceeds {max_bytes // (1024 * 1024)} MiB"
+            )
         chunks.append(bytes(chunk))
     return b"".join(chunks)
 

@@ -300,6 +300,7 @@ class _DoclingHandler(BaseHTTPRequestHandler):
     requests: ClassVar[list[dict[str, Any]]] = []
     #: False plays a docling-serve without the asynchronous API.
     async_supported: ClassVar[bool] = True
+    expected_api_key: ClassVar[str] = ""
 
     def _answer(self, status: int, payload: Any) -> None:
         encoded = json.dumps(payload).encode("utf-8")
@@ -320,6 +321,10 @@ class _DoclingHandler(BaseHTTPRequestHandler):
                 "body": body,
             }
         )
+        expected_key = self.__class__.expected_api_key
+        if expected_key and self.headers.get("X-Api-Key") != expected_key:
+            self._answer(401, {"detail": self.headers.get("X-Api-Key")})
+            return
         if self.path == "/v1/convert/file/async":
             if not self.__class__.async_supported:
                 self._answer(404, {"detail": "Not Found"})
@@ -349,6 +354,7 @@ def docling_server(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("FS_ALLOW_PRIVATE_REMOTE_URLS", "1")
     _DoclingHandler.requests = []
     _DoclingHandler.async_supported = True
+    _DoclingHandler.expected_api_key = ""
     _DoclingHandler.response_payload = {
         "document": {
             "md_content": "# Extracted\n\nHello Docling",
@@ -371,6 +377,56 @@ def docling_server(monkeypatch: pytest.MonkeyPatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    "saved_key,expected_key,expected_error",
+    [
+        ("probe-token", "probe-token", None),
+        ("", "", None),
+        ("rejected-token", "probe-token", "authentication_failed"),
+        ("", "probe-token", "authentication_failed"),
+    ],
+)
+def test_connection_action_uses_saved_credentials_without_workflow_artifacts(
+    docling_server, saved_key, expected_key, expected_error
+):
+    import docling_extension
+
+    base_url, handler = docling_server
+    handler.expected_api_key = expected_key
+    handler.response_payload = {
+        "status": "success",
+        "document": {"md_content": "Flow Steward Docling connection test"},
+    }
+    payload = {
+        "contract_version": "extension_host_v2",
+        "runtime_context": {field: None for field in ROOT_STEP_SCOPE},
+        "action": {
+            "action_id": "test_connection",
+            "target": {
+                "connection": {
+                    "config": {"base_url": base_url},
+                    "secrets": {"api_key": saved_key} if saved_key else {},
+                },
+            },
+            "input": {},
+        },
+    }
+
+    response = docling_extension.handle_payload(payload)
+
+    if expected_error:
+        assert response["ok"] is False
+        assert response["error_code"] == expected_error
+        assert saved_key == "" or saved_key not in json.dumps(response)
+    else:
+        assert response == {"ok": True, "result": {"status": "ok"}}
+    (request,) = handler.requests
+    assert request["method"] == "POST"
+    assert request["path"] == "/v1/convert/file"
+    assert request["headers"].get("X-Api-Key") == (saved_key or None)
+    assert b"Flow Steward Docling connection test" in request["body"]
 
 
 def test_convert_document_posts_once_and_writes_markdown_and_json_artifacts(
