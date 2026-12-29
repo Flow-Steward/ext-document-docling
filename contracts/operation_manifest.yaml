@@ -92,6 +92,7 @@ operations:
   - missing_markdown
   - missing_docling_json
 - operation_id: test_connection
+  workflow_visible: false
   display_name: Test connection
   description: Verify the saved Docling endpoint and API key with a small test document.
   operation_kind: action
